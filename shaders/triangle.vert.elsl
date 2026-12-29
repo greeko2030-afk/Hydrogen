@@ -1,0 +1,8 @@
+in vec2 position : 0;
+in vec3 color : 1;
+out vec3 vColor : 0;
+
+void main() {
+    vColor = color;
+    Position = vec4(position, 0.0, 1.0);
+}
