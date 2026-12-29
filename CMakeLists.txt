@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Hydrogen VERSION 0.1.0 LANGUAGES CXX)
+project(Hydrogen VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,6 +39,19 @@ if(HG_VULKAN)
 endif()
 
 if(NOT ANDROID)
+    # OpenGL interception library. It loads the system driver at run time.
+    add_library(hydrogen_gl SHARED src/gl/hook.cpp)
+    set_target_properties(hydrogen_gl PROPERTIES
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    if(WIN32)
+        target_sources(hydrogen_gl PRIVATE src/gl/hydrogen_gl.def)
+    else()
+        target_link_libraries(hydrogen_gl PRIVATE ${CMAKE_DL_LIBS})
+        target_link_options(hydrogen_gl PRIVATE -Wl,-Bsymbolic-functions -static-libstdc++ -static-libgcc)
+    endif()
+
     add_executable(elslc tools/elslc.cpp)
     target_link_libraries(elslc PRIVATE hydrogen_elsl)
 
@@ -46,6 +59,14 @@ if(NOT ANDROID)
     add_executable(elsl_test tests/elsl_test.cpp)
     target_link_libraries(elsl_test PRIVATE hydrogen_elsl)
     add_test(NAME elsl COMMAND elsl_test)
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_library(fake_gl SHARED tests/fake_gl.cpp)
+        add_executable(gl_hook_test tests/gl_hook_test.cpp)
+        target_link_libraries(gl_hook_test PRIVATE ${CMAKE_DL_LIBS})
+        add_test(NAME gl_hook
+            COMMAND gl_hook_test $<TARGET_FILE:hydrogen_gl> $<TARGET_FILE:fake_gl>)
+    endif()
 
     # Validate real compiler output when spirv-val is available.
     find_program(SPIRV_VAL spirv-val HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")

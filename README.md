@@ -44,6 +44,24 @@ Android (library only, no APK): see the `android` job in `.github/workflows/buil
 
 Run `build/triangle` to render `triangle.ppm`. Set `HG_VALIDATION=1` for validation messages.
 
+## hydrogen_gl (Phase 2, step 1)
+
+Observes six OpenGL calls (`glDrawElements`, `glDrawArrays`, `glBufferData`, `glBindTexture`,
+`glShaderSource`, `glViewport`) and forwards all of them to the system driver.
+Nothing is translated to Vulkan yet, so there is no speed gain.
+
+Use it with LWJGL 3 by adding a JVM argument (Linux and Windows):
+
+    -Dorg.lwjgl.opengl.libname=/full/path/libhydrogen_gl.so
+    -Dorg.lwjgl.opengl.libname=C:\\full\\path\\hydrogen_gl.dll
+
+Do not rename the DLL to `opengl32.dll`: it does not export the full OpenGL/WGL API.
+`LD_PRELOAD=/full/path/libhydrogen_gl.so` only affects programs that link OpenGL directly;
+LWJGL looks functions up in the library it opens.
+
+Optional: `HG_GL_DUMP_SHADERS=/folder` saves the GLSL the game submits.
+Call counts are printed to stderr. Select the OpenGL renderer in the game's video settings.
+
 ## Not included yet
 
 Window/swapchain, OpenGL/GLES fallback, SIMD culling, Android app packaging.
