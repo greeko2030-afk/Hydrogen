@@ -1,0 +1,4 @@
+build*/
+hg-cache/
+*.ppm
+*.spv

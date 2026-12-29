@@ -1,0 +1,71 @@
+cmake_minimum_required(VERSION 3.22)
+project(Hydrogen VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(APPLE)
+    message(FATAL_ERROR "Hydrogen supports Windows, Linux and Android only")
+endif()
+
+if(MSVC)
+    add_compile_options(/W4 /permissive- /utf-8)
+else()
+    add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+add_library(hydrogen_elsl STATIC src/elsl/compiler.cpp)
+target_include_directories(hydrogen_elsl PUBLIC include)
+
+option(HG_VULKAN "Build the Vulkan backend" ON)
+if(HG_VULKAN)
+    find_package(Threads REQUIRED)
+    add_library(hydrogen_vulkan STATIC
+        src/vulkan/context.cpp
+        src/vulkan/pipeline.cpp
+        src/vulkan/recorder.cpp
+        src/vulkan/renderer.cpp)
+    target_include_directories(hydrogen_vulkan PUBLIC include)
+    target_link_libraries(hydrogen_vulkan PUBLIC Threads::Threads)
+    if(ANDROID)
+        # The NDK ships the Vulkan headers and loader (API 24 or newer).
+        find_library(HG_VULKAN_LIB vulkan REQUIRED)
+        target_link_libraries(hydrogen_vulkan PUBLIC ${HG_VULKAN_LIB})
+    else()
+        find_package(Vulkan REQUIRED)
+        target_link_libraries(hydrogen_vulkan PUBLIC Vulkan::Vulkan)
+    endif()
+endif()
+
+if(NOT ANDROID)
+    add_executable(elslc tools/elslc.cpp)
+    target_link_libraries(elslc PRIVATE hydrogen_elsl)
+
+    enable_testing()
+    add_executable(elsl_test tests/elsl_test.cpp)
+    target_link_libraries(elsl_test PRIVATE hydrogen_elsl)
+    add_test(NAME elsl COMMAND elsl_test)
+
+    # Validate real compiler output when spirv-val is available.
+    find_program(SPIRV_VAL spirv-val HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
+    if(SPIRV_VAL)
+        foreach(shader triangle.vert triangle.frag fallback.frag)
+            string(REGEX REPLACE ".*\\." "" stage ${shader})
+            add_test(NAME compile_${shader}
+                COMMAND elslc ${stage} ${CMAKE_SOURCE_DIR}/shaders/${shader}.elsl ${shader}.spv)
+            add_test(NAME validate_${shader}
+                COMMAND ${SPIRV_VAL} --target-env vulkan1.0 ${shader}.spv)
+            set_tests_properties(compile_${shader} PROPERTIES FIXTURES_SETUP spv_${shader})
+            set_tests_properties(validate_${shader} PROPERTIES FIXTURES_REQUIRED spv_${shader})
+        endforeach()
+    endif()
+
+    if(HG_VULKAN)
+        add_executable(triangle samples/triangle.cpp)
+        target_link_libraries(triangle PRIVATE hydrogen_elsl hydrogen_vulkan)
+        target_compile_definitions(triangle PRIVATE HG_SHADER_DIR="${CMAKE_SOURCE_DIR}/shaders")
+        add_test(NAME render COMMAND triangle)
+        set_tests_properties(render PROPERTIES LABELS gpu SKIP_RETURN_CODE 77 TIMEOUT 120)
+    endif()
+endif()
