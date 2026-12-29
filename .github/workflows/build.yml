@@ -1,0 +1,46 @@
+name: build
+on: [push, pull_request]
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Vulkan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers spirv-tools vulkan-validationlayers
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --parallel
+      - name: Test (software GPU)
+        run: ctest --test-dir build --output-on-failure
+        env:
+          HG_REQUIRE_GPU: "1"
+          HG_VALIDATION: "1"
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Vulkan SDK
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://sdk.lunarg.com/sdk/download/latest/windows/vulkan_sdk.exe -OutFile sdk.exe
+          Start-Process .\sdk.exe -Wait -ArgumentList '--accept-licenses','--default-answer','--confirm-command','install'
+          $sdk = (Get-ChildItem C:\VulkanSDK | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
+          "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
+      - run: cmake -S . -B build
+      - run: cmake --build build --config Release --parallel
+      # GitHub's Windows runners have no Vulkan GPU, so the render test is excluded.
+      - run: ctest --test-dir build -C Release -LE gpu --output-on-failure
+
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build library for arm64
+        run: |
+          cmake -S . -B build-android \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-android --parallel
