@@ -17,6 +17,11 @@ jobs:
         env:
           HG_REQUIRE_GPU: "1"
           HG_VALIDATION: "1"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hydrogen_gl-linux-x64
+          path: build/libhydrogen_gl.so
+          if-no-files-found: error
 
   windows:
     runs-on: windows-2022
@@ -33,6 +38,11 @@ jobs:
       - run: cmake --build build --config Release --parallel
       # GitHub's Windows runners have no Vulkan GPU, so the render test is excluded.
       - run: ctest --test-dir build -C Release -LE gpu --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hydrogen_gl-windows-x64
+          path: build/Release/hydrogen_gl.dll
+          if-no-files-found: error
 
   android:
     runs-on: ubuntu-24.04
