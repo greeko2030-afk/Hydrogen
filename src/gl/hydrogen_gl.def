@@ -1,0 +1,9 @@
+LIBRARY hydrogen_gl
+EXPORTS
+    wglGetProcAddress=hg_wglGetProcAddress
+    glDrawElements
+    glDrawArrays
+    glBufferData
+    glBindTexture
+    glShaderSource
+    glViewport
