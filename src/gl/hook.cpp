@@ -12,6 +12,8 @@
 #define HG_EXPORT extern "C" __attribute__((visibility("default")))
 #endif
 
+#include "shader_service.hpp"
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -20,6 +22,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <mutex>
 #include <string>
 
 namespace {
@@ -130,7 +134,32 @@ Fn real(std::atomic<void*>& slot, const char* name) {
 }
 
 std::atomic<void*> slotDrawElements, slotDrawArrays, slotBufferData, slotBindTexture,
-    slotShaderSource, slotViewport;
+    slotShaderSource, slotViewport, slotCreateShader;
+
+std::mutex stageMutex;
+std::map<unsigned, unsigned> shaderStages;  // shader id -> GL stage
+
+// Copies the source and hands it to the background translator.
+void queueTranslation(unsigned shader, int count, const char* const* strings, const int* lengths) noexcept {
+    if (!strings || count <= 0) return;
+    try {
+        std::string source;
+        for (int i = 0; i < count; ++i) {
+            if (!strings[i]) return;
+            if (lengths && lengths[i] >= 0) source.append(strings[i], static_cast<std::size_t>(lengths[i]));
+            else source.append(strings[i]);
+        }
+        unsigned stage = 0;
+        {
+            std::lock_guard lock(stageMutex);
+            if (const auto found = shaderStages.find(shader); found != shaderStages.end())
+                stage = found->second;
+        }
+        hg::gl::submit(shader, stage, std::move(source));
+    } catch (...) {
+        // Translation is optional and must never break the game.
+    }
+}
 
 // Set HG_GL_DUMP_SHADERS=<folder> to save the game's GLSL for later translation work.
 void dumpShader(unsigned shader, int count, const char* const* strings, const int* lengths) noexcept {
@@ -187,6 +216,7 @@ HG_EXPORT void HG_APIENTRY glShaderSource(unsigned shader, int count, const char
                                           const int* lengths) {
     stats.shaderSource.fetch_add(1, std::memory_order_relaxed);
     dumpShader(shader, count, strings, lengths);
+    queueTranslation(shader, count, strings, lengths);
     using Fn = void(HG_APIENTRY*)(unsigned, int, const char* const*, const int*);
     if (auto f = real<Fn>(slotShaderSource, "glShaderSource")) f(shader, count, strings, lengths);
 }
@@ -196,6 +226,24 @@ HG_EXPORT void HG_APIENTRY glViewport(int x, int y, int width, int height) {
     using Fn = void(HG_APIENTRY*)(int, int, int, int);
     if (auto f = real<Fn>(slotViewport, "glViewport")) f(x, y, width, height);
 }
+
+HG_EXPORT unsigned HG_APIENTRY glCreateShader(unsigned type) {
+    using Fn = unsigned(HG_APIENTRY*)(unsigned);
+    const auto f = real<Fn>(slotCreateShader, "glCreateShader");
+    const unsigned id = f ? f(type) : 0;
+    if (id != 0) {
+        try {
+            std::lock_guard lock(stageMutex);
+            shaderStages[id] = type;
+        } catch (...) {
+        }
+    }
+    return id;
+}
+
+#ifndef _WIN32
+HG_EXPORT void hydrogen_gl_flush() { hg::gl::flush(); }
+#endif
 
 // ---- loader entry points ----
 
@@ -211,7 +259,8 @@ void* intercept(const char* name, void* driver) {
         {"glBufferData", reinterpret_cast<void*>(&glBufferData), &slotBufferData},
         {"glBindTexture", reinterpret_cast<void*>(&glBindTexture), &slotBindTexture},
         {"glShaderSource", reinterpret_cast<void*>(&glShaderSource), &slotShaderSource},
-        {"glViewport", reinterpret_cast<void*>(&glViewport), &slotViewport}};
+        {"glViewport", reinterpret_cast<void*>(&glViewport), &slotViewport},
+        {"glCreateShader", reinterpret_cast<void*>(&glCreateShader), &slotCreateShader}};
     if (!driver) return nullptr;
     for (const Hook& h : hooks) {
         if (std::strcmp(name, h.name) != 0) continue;
