@@ -62,6 +62,17 @@ LWJGL looks functions up in the library it opens.
 Optional: `HG_GL_DUMP_SHADERS=/folder` saves the GLSL the game submits.
 Call counts are printed to stderr. Select the OpenGL renderer in the game's video settings.
 
+## Shader translation report (Phase 3, step A)
+
+Rendering stays on OpenGL. Each captured shader is translated to SPIR-V by glslang 15.4.0
+on a background thread.
+
+- `hydrogen_shader_report.txt`: totals, one line per shader, and errors (`HG_SHADER_REPORT`)
+- `hg-shader-cache/`: `.spv` files, plus `.glsl` sources of failures (`HG_SHADER_CACHE`)
+
+Both default to the game's working directory. This gives no FPS change.
+Minecraft 1.8.9 uses LWJGL 2, which this loading method is not expected to hook.
+
 ## Not included yet
 
 Window/swapchain, OpenGL/GLES fallback, SIMD culling, Android app packaging.

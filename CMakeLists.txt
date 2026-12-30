@@ -4,9 +4,26 @@ project(Hydrogen VERSION 0.2.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 if(APPLE)
     message(FATAL_ERROR "Hydrogen supports Windows, Linux and Android only")
+endif()
+
+# glslang is downloaded before our warning flags are set. Desktop only.
+if(NOT ANDROID)
+    include(FetchContent)
+    set(BUILD_SHARED_LIBS OFF)
+    set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
+    set(ENABLE_GLSLANG_BINARIES OFF CACHE BOOL "" FORCE)
+    set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
+    set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(glslang
+        GIT_REPOSITORY https://github.com/KhronosGroup/glslang.git
+        GIT_TAG 15.4.0
+        GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(glslang)
 endif()
 
 if(MSVC)
@@ -40,7 +57,13 @@ endif()
 
 if(NOT ANDROID)
     # OpenGL interception library. It loads the system driver at run time.
-    add_library(hydrogen_gl SHARED src/gl/hook.cpp)
+    add_library(hydrogen_gl SHARED
+        src/gl/hook.cpp
+        src/gl/shader_service.cpp
+        src/gl/translate_glslang.cpp)
+    find_package(Threads REQUIRED)
+    target_link_libraries(hydrogen_gl PRIVATE
+        Threads::Threads glslang SPIRV glslang-default-resource-limits)
     set_target_properties(hydrogen_gl PROPERTIES
         CXX_VISIBILITY_PRESET hidden
         VISIBILITY_INLINES_HIDDEN ON
@@ -49,7 +72,8 @@ if(NOT ANDROID)
         target_sources(hydrogen_gl PRIVATE src/gl/hydrogen_gl.def)
     else()
         target_link_libraries(hydrogen_gl PRIVATE ${CMAKE_DL_LIBS})
-        target_link_options(hydrogen_gl PRIVATE -Wl,-Bsymbolic-functions -static-libstdc++ -static-libgcc)
+        target_link_options(hydrogen_gl PRIVATE -Wl,-Bsymbolic-functions -static-libstdc++ -static-libgcc
+            -Wl,--exclude-libs,ALL -Wl,-z,nodelete)
     endif()
 
     add_executable(elslc tools/elslc.cpp)
