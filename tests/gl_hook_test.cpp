@@ -1,6 +1,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <dlfcn.h>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
 
 static int failures = 0;
 #define CHECK(x) do { if (!(x)) { std::printf("FAIL line %d: %s\n", __LINE__, #x); ++failures; } } while (0)
@@ -13,6 +17,9 @@ static Fn symbol(void* library, const char* name) {
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
     setenv("HG_REAL_GL", argv[2], 1);
+    std::filesystem::remove_all("hg-test-cache");
+    setenv("HG_SHADER_CACHE", "hg-test-cache", 1);
+    setenv("HG_SHADER_REPORT", "hg-test-report.txt", 1);
     void* hook = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     void* fake = dlopen(argv[2], RTLD_NOW | RTLD_LOCAL);
     if (!hook || !fake) { std::printf("%s\n", dlerror()); return 1; }
@@ -38,6 +45,21 @@ int main(int argc, char** argv) {
     // Exported symbol called directly (the LD_PRELOAD path).
     symbol<void (*)(int, int, int, int)>(hook, "glViewport")(0, 0, 640, 480);
     CHECK(calls(1) == 640);
+
+    // Shader capture: one good shader, one broken one, then the good one again.
+    const auto create = reinterpret_cast<unsigned (*)(unsigned)>(get("glCreateShader"));
+    const auto source = reinterpret_cast<void (*)(unsigned, int, const char* const*, const int*)>(
+        get("glShaderSource"));
+    CHECK(create && source);
+    if (failures) return 1;
+    const char* good = "#version 150\nuniform vec4 tint; out vec4 color; void main() { color = tint; }\n";
+    const char* broken = "#version 150\nvoid main() { nonsense }\n";
+    for (const char* text : {good, broken, good}) source(create(0x8B30), 1, &text, nullptr);
+    symbol<void (*)()>(hook, "hydrogen_gl_flush")();
+
+    std::ifstream in("hg-test-report.txt");
+    const std::string report{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    CHECK(report.find("translated: 1  from cache: 1  failed: 1") != std::string::npos);
 
     std::printf(failures ? "%d failure(s)\n" : "all tests passed\n", failures);
     return failures ? 1 : 0;
