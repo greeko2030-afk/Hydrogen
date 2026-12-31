@@ -5,6 +5,15 @@
 #include <vector>
 
 namespace hg {
+namespace {
+
+bool contains(const std::vector<VkExtensionProperties>& list, const char* name) {
+    for (const auto& e : list)
+        if (std::strcmp(e.extensionName, name) == 0) return true;
+    return false;
+}
+
+} // namespace
 
 void check(VkResult result, const char* what) {
     if (result != VK_SUCCESS)
@@ -32,6 +41,16 @@ Context::Context() {
     ici.pApplicationInfo = &app;
     ici.enabledLayerCount = static_cast<std::uint32_t>(layers.size());
     ici.ppEnabledLayerNames = layers.data();
+    std::uint32_t extensionCount = 0;
+    vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, nullptr);
+    std::vector<VkExtensionProperties> instanceExtensions(extensionCount);
+    vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, instanceExtensions.data());
+    const bool properties2 = contains(instanceExtensions, "VK_KHR_get_physical_device_properties2");
+    const char* properties2Name = "VK_KHR_get_physical_device_properties2";
+    if (properties2) {
+        ici.enabledExtensionCount = 1;
+        ici.ppEnabledExtensionNames = &properties2Name;
+    }
     const VkResult created = vkCreateInstance(&ici, nullptr, &instance);
     if (created == VK_ERROR_INCOMPATIBLE_DRIVER) throw NoDeviceError("no Vulkan driver found");
     check(created, "vkCreateInstance");
@@ -73,6 +92,42 @@ Context::Context() {
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
+    VkPhysicalDeviceFeatures supported{}, enabled{};
+    vkGetPhysicalDeviceFeatures(physical, &supported);
+    enabled.multiDrawIndirect = supported.multiDrawIndirect;
+    enabled.drawIndirectFirstInstance = supported.drawIndirectFirstInstance;
+    multiDrawIndirect = supported.multiDrawIndirect == VK_TRUE;
+    dci.pEnabledFeatures = &enabled;
+
+    std::uint32_t deviceExtensionCount = 0;
+    vkEnumerateDeviceExtensionProperties(physical, nullptr, &deviceExtensionCount, nullptr);
+    std::vector<VkExtensionProperties> deviceExtensions(deviceExtensionCount);
+    vkEnumerateDeviceExtensionProperties(physical, nullptr, &deviceExtensionCount, deviceExtensions.data());
+
+    const char* indexingNames[2]{"VK_KHR_maintenance3", "VK_EXT_descriptor_indexing"};
+    VkPhysicalDeviceDescriptorIndexingFeaturesEXT indexing{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES_EXT};
+    const auto getFeatures2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2KHR>(
+        vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceFeatures2KHR"));
+    if (!std::getenv("HG_DISABLE_BINDLESS") && properties2 && getFeatures2 &&
+        contains(deviceExtensions, indexingNames[0]) && contains(deviceExtensions, indexingNames[1])) {
+        VkPhysicalDeviceDescriptorIndexingFeaturesEXT available{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES_EXT};
+        VkPhysicalDeviceFeatures2KHR features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2_KHR};
+        features.pNext = &available;
+        getFeatures2(physical, &features);
+        if (available.descriptorBindingPartiallyBound &&
+            available.descriptorBindingStorageBufferUpdateAfterBind) {
+            indexing.descriptorBindingPartiallyBound = VK_TRUE;
+            indexing.descriptorBindingStorageBufferUpdateAfterBind = VK_TRUE;
+            indexing.shaderStorageBufferArrayNonUniformIndexing =
+                available.shaderStorageBufferArrayNonUniformIndexing;
+            dci.pNext = &indexing;
+            dci.enabledExtensionCount = 2;
+            dci.ppEnabledExtensionNames = indexingNames;
+            descriptorIndexing = true;
+        }
+    }
     const VkResult result = vkCreateDevice(physical, &dci, nullptr, &device);
     if (result != VK_SUCCESS) {
         vkDestroyInstance(instance, nullptr);

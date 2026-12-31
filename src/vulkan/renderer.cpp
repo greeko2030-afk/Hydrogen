@@ -6,7 +6,8 @@
 namespace hg {
 namespace {
 constexpr VkFormat Format = VK_FORMAT_R8G8B8A8_UNORM;
-constexpr unsigned DrawCount = 8;
+constexpr std::uint32_t DrawCount = 2;
+constexpr VkDeviceSize RingBytesPerFrame = 4096;
 }
 
 Renderer::Renderer(const std::filesystem::path& cacheDirectory, const ShaderPair& fallback) {
@@ -14,11 +15,10 @@ Renderer::Renderer(const std::filesystem::path& cacheDirectory, const ShaderPair
         createRenderPass();
         for (Frame& f : frames_) createFrame(f);
 
-        const Vertex triangle[3]{{{0.0f, -0.6f}, {1.0f, 0.0f, 0.0f}},
-                                 {{0.6f, 0.6f}, {0.0f, 1.0f, 0.0f}},
-                                 {{-0.6f, 0.6f}, {0.0f, 0.0f, 1.0f}}};
-        vertices_ = std::make_unique<Buffer>(context_, sizeof triangle, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
-        std::memcpy(vertices_->mapped, triangle, sizeof triangle);
+        ring_ = std::make_unique<RingBuffer>(context_, RingBytesPerFrame, Slots,
+                                             VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+                                                 VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                                                 VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
 
         cache_ = std::make_unique<PipelineCache>(context_, cacheDirectory);
         pipelines_ = std::make_unique<PipelineManager>(context_, *cache_, renderPass_, fallback);
@@ -38,7 +38,7 @@ void Renderer::destroy() {
     recorder_.reset();
     pipelines_.reset();
     cache_.reset();
-    vertices_.reset();
+    ring_.reset();
     for (Frame& f : frames_) {
         vkDestroyFence(device, f.fence, nullptr);
         vkDestroyCommandPool(device, f.pool, nullptr);
@@ -152,22 +152,45 @@ void Renderer::drawFrame() {
     inheritance.renderPass = renderPass_;
     inheritance.framebuffer = f.framebuffer;
 
+    // Geometry and draw commands go straight into mapped memory.
+    ring_->begin(slot);
+    const Vertex geometry[6]{{{0.0f, -0.6f}, {1.0f, 0.0f, 0.0f}},
+                             {{0.6f, 0.6f}, {0.0f, 1.0f, 0.0f}},
+                             {{-0.6f, 0.6f}, {0.0f, 0.0f, 1.0f}},
+                             {{0.8f, -0.9f}, {1.0f, 0.0f, 0.0f}},
+                             {{0.95f, -0.65f}, {0.0f, 1.0f, 0.0f}},
+                             {{0.65f, -0.65f}, {0.0f, 0.0f, 1.0f}}};
+    const std::uint16_t indices[6]{0, 1, 2, 0, 1, 2};
+    const auto vertexSlice = ring_->allocate(sizeof geometry);
+    const auto indexSlice = ring_->allocate(sizeof indices);
+    const auto commandSlice = ring_->allocate(DrawCount * sizeof(VkDrawIndexedIndirectCommand));
+    std::memcpy(vertexSlice.data, geometry, sizeof geometry);
+    std::memcpy(indexSlice.data, indices, sizeof indices);
+    auto* commands = static_cast<VkDrawIndexedIndirectCommand*>(commandSlice.data);
+
     const unsigned workers = recorder_->workers();
     const auto& secondaries = recorder_->record(slot, inheritance,
-        [&](VkCommandBuffer cmd, unsigned worker, Arena& arena) {
-            // Per-thread scratch list of the draws this worker records.
-            auto* draws = arena.allocate<unsigned>(DrawCount);
-            unsigned count = 0;
-            for (unsigned i = worker; i < DrawCount; i += workers) draws[count++] = i;
-            if (count == 0) return;
+        [&](VkCommandBuffer cmd, unsigned worker, Arena&) {
+            // Workers fill separate entries of the command array in parallel.
+            for (std::uint32_t i = worker; i < DrawCount; i += workers)
+                commands[i] = {3, 1, i * 3, static_cast<std::int32_t>(i * 3), 0};
+            if (worker != 0) return;
             const VkViewport viewport{0, 0, float(Size), float(Size), 0, 1};
             const VkRect2D scissor{{0, 0}, {Size, Size}};
-            const VkDeviceSize offset = 0;
+            const VkBuffer buffer = ring_->handle();
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->handle);
             vkCmdSetViewport(cmd, 0, 1, &viewport);
             vkCmdSetScissor(cmd, 0, 1, &scissor);
-            vkCmdBindVertexBuffers(cmd, 0, 1, &vertices_->handle, &offset);
-            for (unsigned i = 0; i < count; ++i) vkCmdDraw(cmd, 3, 1, 0, 0);
+            vkCmdBindVertexBuffers(cmd, 0, 1, &buffer, &vertexSlice.offset);
+            vkCmdBindIndexBuffer(cmd, buffer, indexSlice.offset, VK_INDEX_TYPE_UINT16);
+            constexpr std::uint32_t stride = sizeof(VkDrawIndexedIndirectCommand);
+            if (context_.multiDrawIndirect &&
+                DrawCount <= context_.properties.limits.maxDrawIndirectCount) {
+                vkCmdDrawIndexedIndirect(cmd, buffer, commandSlice.offset, DrawCount, stride);
+            } else {
+                for (std::uint32_t i = 0; i < DrawCount; ++i)
+                    vkCmdDrawIndexedIndirect(cmd, buffer, commandSlice.offset + i * stride, 1, stride);
+            }
         });
 
     check(vkResetCommandPool(context_.device, f.pool, 0), "vkResetCommandPool");
