@@ -51,6 +51,10 @@ int main() {
         c = center(pixels);
         if (renderer.usingFallback() || (c[0] == c[1] && c[1] == c[2]))
             throw std::runtime_error("hot-swapped triangle is wrong");
+        // Second indirect command: the small triangle near the top right.
+        const std::uint8_t* small = pixels + (34 * hg::Renderer::Size + 230) * 4;
+        if (small[0] == small[1] && small[1] == small[2])
+            throw std::runtime_error("second indirect draw is missing");
         if (pixels[0] != 0 || pixels[1] != 0 || pixels[2] < 45 || pixels[2] > 57)
             throw std::runtime_error("background is wrong");
 
