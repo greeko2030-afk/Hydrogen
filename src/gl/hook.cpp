@@ -136,6 +136,25 @@ Fn real(std::atomic<void*>& slot, const char* name) {
 std::atomic<void*> slotDrawElements, slotDrawArrays, slotBufferData, slotBindTexture,
     slotShaderSource, slotViewport, slotCreateShader;
 
+std::atomic<void*> slotGetString;
+std::once_flag rendererOnce;
+
+// Runs on the game's GL thread, where the context is current.
+void noteRenderer() noexcept {
+    try {
+        std::call_once(rendererOnce, [] {
+            using Fn = const unsigned char*(HG_APIENTRY*)(unsigned);
+            const auto get = real<Fn>(slotGetString, "glGetString");
+            const unsigned char* name = get ? get(0x1F01) : nullptr;  // GL_RENDERER
+            if (!name) return;
+            const auto* text = reinterpret_cast<const char*>(name);
+            std::fprintf(stderr, "[hydrogen_gl] renderer: %s\n", text);
+            hg::gl::setRenderer(text);
+        });
+    } catch (...) {
+    }
+}
+
 std::mutex stageMutex;
 std::map<unsigned, unsigned> shaderStages;  // shader id -> GL stage
 
@@ -216,6 +235,7 @@ HG_EXPORT void HG_APIENTRY glShaderSource(unsigned shader, int count, const char
                                           const int* lengths) {
     stats.shaderSource.fetch_add(1, std::memory_order_relaxed);
     dumpShader(shader, count, strings, lengths);
+    noteRenderer();
     queueTranslation(shader, count, strings, lengths);
     using Fn = void(HG_APIENTRY*)(unsigned, int, const char* const*, const int*);
     if (auto f = real<Fn>(slotShaderSource, "glShaderSource")) f(shader, count, strings, lengths);

@@ -1,5 +1,12 @@
 #include "shader_service.hpp"
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
+#include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -20,6 +27,7 @@ struct Service {
     std::deque<Job> queue;
     bool busy = false;
     bool started = false;
+    std::string renderer = "unknown";  // guarded by mutex
     // Used by the worker thread only.
     std::string entries;
     unsigned ok = 0, cached = 0, failed = 0;
@@ -67,10 +75,12 @@ bool validCacheFile(const std::filesystem::path& file) {
 
 void process(Service& s, const Job& job) {
     const std::filesystem::path folder = setting("HG_SHADER_CACHE", "hg-shader-cache");
-    std::filesystem::create_directories(folder);
+    std::error_code folderError;
+    std::filesystem::create_directories(folder, folderError);
     const std::string key = cacheKey(job);
     const auto file = folder / (key + ".spv");
     std::string status, log;
+    const auto begin = std::chrono::steady_clock::now();
 
     if (validCacheFile(file)) {
         status = "CACHED";
@@ -85,9 +95,9 @@ void process(Service& s, const Job& job) {
             out.write(reinterpret_cast<const char*>(spirv.data()),
                       static_cast<std::streamsize>(spirv.size() * 4));
             out.close();
-            if (out) {
-                std::filesystem::rename(temporary, file);
-            } else {
+            std::error_code renameError;
+            if (out) std::filesystem::rename(temporary, file, renameError);
+            if (!out || renameError) {
                 success = false;
                 log = "could not write the cache file";
             }
@@ -96,16 +106,27 @@ void process(Service& s, const Job& job) {
         ++(success ? s.ok : s.failed);
     }
 
+    const auto micros = std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now() - begin).count();
+    char time[32];
+    std::snprintf(time, sizeof time, "%.2f ms", static_cast<double>(micros) / 1000.0);
+
     s.entries += status + "  shader " + std::to_string(job.id) + "  " + stageName(job.stage) +
-                 "  " + key + "\n";
+                 "  " + key + "  " + time + "\n";
     if (status == "FAIL") {
         // Keep the source next to the report so the error line can be checked.
         std::ofstream(folder / (key + ".glsl"), std::ios::binary) << job.source;
         s.entries += log + "\n";
     }
 
-    std::ofstream report(setting("HG_SHADER_REPORT", "hydrogen_shader_report.txt"), std::ios::trunc);
-    report << "Hydrogen shader report\n"
+    std::ofstream report(setting("HG_SHADER_REPORT", "hydrogen_report.log"), std::ios::trunc);
+    std::string renderer;
+    {
+        std::lock_guard lock(s.mutex);
+        renderer = s.renderer;
+    }
+    report << "Hydrogen 1.0 shader report\n"
+           << "renderer: " << renderer << "\n"
            << "translated: " << s.ok << "  from cache: " << s.cached << "  failed: " << s.failed
            << "\nEach stage is checked on its own. OK does not mean ready to render on Vulkan.\n\n"
            << s.entries;
@@ -142,12 +163,24 @@ void submit(unsigned shaderId, unsigned glStage, std::string source) {
     {
         std::lock_guard lock(s.mutex);
         if (!s.started) {
+#ifdef _WIN32
+            // Unloading the DLL under a running thread would crash the game.
+            HMODULE self = nullptr;
+            GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                               reinterpret_cast<LPCWSTR>(&work), &self);
+#endif
             std::thread(work).detach();
             s.started = true;
         }
         s.queue.push_back({shaderId, glStage, std::move(source)});
     }
     s.wake.notify_one();
+}
+
+void setRenderer(const char* name) {
+    Service& s = service();
+    std::lock_guard lock(s.mutex);
+    s.renderer = name;
 }
 
 void flush() {
