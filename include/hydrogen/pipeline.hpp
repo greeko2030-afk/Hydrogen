@@ -62,6 +62,8 @@ public:
     void collect(std::uint64_t completedFrame);
 
     [[nodiscard]] VkPipelineLayout layout() const { return layout_; }
+    // Changes on every swap. Render thread only.
+    [[nodiscard]] std::uint64_t generation() const { return generation_; }
     [[nodiscard]] bool usingFallback() const { return current_.load() == &fallback_; }
     [[nodiscard]] std::size_t retiredCount() const { return retired_.size(); }
     [[nodiscard]] std::size_t failedCount() const { return failed_.load(); }
@@ -82,6 +84,7 @@ private:
     std::atomic<Pipeline*> pending_{nullptr};
     std::atomic<std::size_t> failed_{0};
     std::vector<Retired> retired_;
+    std::uint64_t generation_ = 1;
 
     std::mutex mutex_;
     std::condition_variable wake_, idle_;

@@ -1,4 +1,5 @@
 #pragma once
+#include "hydrogen/baked_commands.hpp"
 #include "hydrogen/pipeline.hpp"
 #include "hydrogen/recorder.hpp"
 #include "hydrogen/ring_buffer.hpp"
@@ -26,6 +27,9 @@ public:
     // Waits for the last frame and returns Size*Size RGBA8 pixels.
     const std::uint8_t* pixels();
     [[nodiscard]] bool usingFallback() const { return pipelines_->usingFallback(); }
+    // HG_DISABLE_BAKING=1 records every frame on the worker threads instead.
+    [[nodiscard]] bool baking() const { return baking_; }
+    [[nodiscard]] std::uint64_t bakeCount() const { return baked_->bakeCount(); }
     [[nodiscard]] bool cacheLoaded() const { return cache_->loadedFromDisk; }
 
 private:
@@ -52,6 +56,8 @@ private:
     std::unique_ptr<PipelineCache> cache_;
     std::unique_ptr<PipelineManager> pipelines_;
     std::unique_ptr<Recorder> recorder_;
+    std::unique_ptr<BakedCommands> baked_;
+    bool baking_ = true;
     std::uint64_t frameNumber_ = 0;
 };
 
