@@ -67,11 +67,41 @@ Call counts are printed to stderr. Select the OpenGL renderer in the game's vide
 Rendering stays on OpenGL. Each captured shader is translated to SPIR-V by glslang 15.4.0
 on a background thread.
 
-- `hydrogen_shader_report.txt`: totals, one line per shader, and errors (`HG_SHADER_REPORT`)
+- `hydrogen_report.log`: totals, one line per shader, and errors (`HG_SHADER_REPORT`)
 - `hg-shader-cache/`: `.spv` files, plus `.glsl` sources of failures (`HG_SHADER_CACHE`)
 
 Both default to the game's working directory. This gives no FPS change.
 Minecraft 1.8.9 uses LWJGL 2, which this loading method is not expected to hook.
+
+## 1.0: using it with Minecraft
+
+Linux / CachyOS (needs `mesa`; set these for the game's Java process only):
+
+    LD_PRELOAD=/path/libhydrogen_gl.so
+    JVM argument: -Dorg.lwjgl.opengl.libname=/path/libhydrogen_gl.so
+
+Zink switching acts only in a process named `java` (or `javaw`).
+`LD_PRELOAD` loads the library early enough to turn on Zink. It also applies to 1.8.9.
+Shader capture needs the JVM argument and works with LWJGL 3 versions only.
+Zink is skipped on the NVIDIA proprietary driver, without a hardware Vulkan driver,
+or after a run that did not exit cleanly. `HG_DISABLE_ZINK=1` turns it off.
+Check the renderer on the F3 screen. Zink can be faster or slower than native OpenGL.
+
+Windows: JVM argument only, with `hydrogen_gl.dll`. No Zink switching.
+
+Android: `libhydrogen.so` is the engine library. It does not work as a PojavLauncher or
+Amethyst renderer.
+
+The Vulkan engine and ELSL are separate from the game hook: the game's frames are rendered
+by the OpenGL driver (or by Zink), not by Hydrogen's own pipelines.
+
+## 1.0.1: low-level core (engine only, not used by the Minecraft hook)
+
+- `RingBuffer`: persistently mapped host-coherent memory, one region per frame in flight
+- Indirect drawing: one `vkCmdDrawIndexedIndirect` call (one per command without
+  `multiDrawIndirect`). The CPU still writes the commands; there is no GPU culling.
+- `BindlessTable`: storage buffers only, with a fallback without descriptor indexing.
+  No textures yet, and ELSL cannot read the table yet.
 
 ## Not included yet
 

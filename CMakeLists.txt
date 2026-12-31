@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Hydrogen VERSION 0.2.0 LANGUAGES CXX)
+project(Hydrogen VERSION 1.0.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,6 +39,7 @@ option(HG_VULKAN "Build the Vulkan backend" ON)
 if(HG_VULKAN)
     find_package(Threads REQUIRED)
     add_library(hydrogen_vulkan STATIC
+        src/vulkan/bindless.cpp
         src/vulkan/context.cpp
         src/vulkan/pipeline.cpp
         src/vulkan/recorder.cpp
@@ -71,6 +72,7 @@ if(NOT ANDROID)
     if(WIN32)
         target_sources(hydrogen_gl PRIVATE src/gl/hydrogen_gl.def)
     else()
+        target_sources(hydrogen_gl PRIVATE src/gl/zink.cpp)
         target_link_libraries(hydrogen_gl PRIVATE ${CMAKE_DL_LIBS})
         target_link_options(hydrogen_gl PRIVATE -Wl,-Bsymbolic-functions -static-libstdc++ -static-libgcc
             -Wl,--exclude-libs,ALL -Wl,-z,nodelete)
@@ -111,6 +113,19 @@ if(NOT ANDROID)
         target_link_libraries(triangle PRIVATE hydrogen_elsl hydrogen_vulkan)
         target_compile_definitions(triangle PRIVATE HG_SHADER_DIR="${CMAKE_SOURCE_DIR}/shaders")
         add_test(NAME render COMMAND triangle)
-        set_tests_properties(render PROPERTIES LABELS gpu SKIP_RETURN_CODE 77 TIMEOUT 120)
+        add_executable(bindless_test tests/bindless_test.cpp)
+        target_link_libraries(bindless_test PRIVATE hydrogen_vulkan)
+        add_test(NAME bindless COMMAND bindless_test)
+        add_test(NAME bindless_fallback COMMAND bindless_test)
+        set_tests_properties(bindless_fallback PROPERTIES ENVIRONMENT "HG_DISABLE_BINDLESS=1")
+        set_tests_properties(render bindless bindless_fallback
+            PROPERTIES LABELS gpu SKIP_RETURN_CODE 77 TIMEOUT 120)
     endif()
+endif()
+
+if(ANDROID AND HG_VULKAN)
+    # ELSL and the Vulkan backend as one shared library. It does not hook Minecraft.
+    add_library(hydrogen SHARED src/android/hydrogen_android.cpp)
+    target_link_libraries(hydrogen PRIVATE
+        -Wl,--whole-archive hydrogen_elsl hydrogen_vulkan -Wl,--no-whole-archive)
 endif()
