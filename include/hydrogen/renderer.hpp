@@ -1,6 +1,7 @@
 #pragma once
 #include "hydrogen/pipeline.hpp"
 #include "hydrogen/recorder.hpp"
+#include "hydrogen/ring_buffer.hpp"
 
 #include <array>
 #include <memory>
@@ -47,7 +48,7 @@ private:
     Context context_;
     VkRenderPass renderPass_ = VK_NULL_HANDLE;
     std::array<Frame, Slots> frames_;
-    std::unique_ptr<Buffer> vertices_;
+    std::unique_ptr<RingBuffer> ring_;
     std::unique_ptr<PipelineCache> cache_;
     std::unique_ptr<PipelineManager> pipelines_;
     std::unique_ptr<Recorder> recorder_;

@@ -26,6 +26,8 @@ public:
     VkQueue queue = VK_NULL_HANDLE;
     std::uint32_t queueFamily = 0;
     VkPhysicalDeviceProperties properties{};
+    bool multiDrawIndirect = false;
+    bool descriptorIndexing = false;  // HG_DISABLE_BINDLESS=1 forces false
 
     [[nodiscard]] std::uint32_t memoryType(std::uint32_t bits, VkMemoryPropertyFlags flags) const;
 };
