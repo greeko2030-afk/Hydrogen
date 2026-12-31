@@ -47,6 +47,13 @@ int main() {
             for (int i = 0; i < 4; ++i) renderer.drawFrame();
         }
 
+        // With no pipeline change, baked command buffers must be replayed, not recorded.
+        const std::uint64_t bakes = renderer.bakeCount();
+        for (int i = 0; i < 6; ++i) renderer.drawFrame();
+        if (renderer.bakeCount() != bakes || (renderer.baking() && bakes < 3) ||
+            (!renderer.baking() && bakes != 0))
+            throw std::runtime_error("command buffer replay is wrong");
+
         const std::uint8_t* pixels = renderer.pixels();
         c = center(pixels);
         if (renderer.usingFallback() || (c[0] == c[1] && c[1] == c[2]))
