@@ -103,6 +103,12 @@ by the OpenGL driver (or by Zink), not by Hydrogen's own pipelines.
 - `BindlessTable`: storage buffers only, with a fallback without descriptor indexing.
   No textures yet, and ELSL cannot read the table yet.
 
+## Command buffer capture and replay
+
+`BakedCommands` records a secondary command buffer once per frame slot and replays it until
+the pipeline changes. It saves CPU recording time. Command buffers live only while the game
+runs; they cannot be saved to disk. `HG_DISABLE_BAKING=1` records every frame instead.
+
 ## Not included yet
 
 Window/swapchain, OpenGL/GLES fallback, SIMD culling, Android app packaging.

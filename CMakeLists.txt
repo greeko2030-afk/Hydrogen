@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Hydrogen VERSION 1.0.1 LANGUAGES CXX)
+project(Hydrogen VERSION 1.0.3 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,6 +39,7 @@ option(HG_VULKAN "Build the Vulkan backend" ON)
 if(HG_VULKAN)
     find_package(Threads REQUIRED)
     add_library(hydrogen_vulkan STATIC
+        src/vulkan/baked_commands.cpp
         src/vulkan/bindless.cpp
         src/vulkan/context.cpp
         src/vulkan/pipeline.cpp
@@ -113,6 +114,9 @@ if(NOT ANDROID)
         target_link_libraries(triangle PRIVATE hydrogen_elsl hydrogen_vulkan)
         target_compile_definitions(triangle PRIVATE HG_SHADER_DIR="${CMAKE_SOURCE_DIR}/shaders")
         add_test(NAME render COMMAND triangle)
+        add_test(NAME render_rerecord COMMAND triangle)
+        set_tests_properties(render_rerecord PROPERTIES ENVIRONMENT "HG_DISABLE_BAKING=1"
+            LABELS gpu SKIP_RETURN_CODE 77 TIMEOUT 120)
         add_executable(bindless_test tests/bindless_test.cpp)
         target_link_libraries(bindless_test PRIVATE hydrogen_vulkan)
         add_test(NAME bindless COMMAND bindless_test)
