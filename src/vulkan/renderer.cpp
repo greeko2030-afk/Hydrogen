@@ -1,6 +1,7 @@
 #include "hydrogen/renderer.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 namespace hg {
@@ -24,6 +25,8 @@ Renderer::Renderer(const std::filesystem::path& cacheDirectory, const ShaderPair
         pipelines_ = std::make_unique<PipelineManager>(context_, *cache_, renderPass_, fallback);
         const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
         recorder_ = std::make_unique<Recorder>(context_, cores, Slots);
+        baked_ = std::make_unique<BakedCommands>(context_, Slots);
+        baking_ = !std::getenv("HG_DISABLE_BAKING");
     } catch (...) {
         destroy();
         throw;
@@ -35,6 +38,7 @@ Renderer::~Renderer() { destroy(); }
 void Renderer::destroy() {
     const VkDevice device = context_.device;
     vkDeviceWaitIdle(device);
+    baked_.reset();
     recorder_.reset();
     pipelines_.reset();
     cache_.reset();
@@ -168,30 +172,39 @@ void Renderer::drawFrame() {
     std::memcpy(indexSlice.data, indices, sizeof indices);
     auto* commands = static_cast<VkDrawIndexedIndirectCommand*>(commandSlice.data);
 
-    const unsigned workers = recorder_->workers();
-    const auto& secondaries = recorder_->record(slot, inheritance,
-        [&](VkCommandBuffer cmd, unsigned worker, Arena&) {
-            // Workers fill separate entries of the command array in parallel.
-            for (std::uint32_t i = worker; i < DrawCount; i += workers)
-                commands[i] = {3, 1, i * 3, static_cast<std::int32_t>(i * 3), 0};
-            if (worker != 0) return;
-            const VkViewport viewport{0, 0, float(Size), float(Size), 0, 1};
-            const VkRect2D scissor{{0, 0}, {Size, Size}};
-            const VkBuffer buffer = ring_->handle();
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->handle);
-            vkCmdSetViewport(cmd, 0, 1, &viewport);
-            vkCmdSetScissor(cmd, 0, 1, &scissor);
-            vkCmdBindVertexBuffers(cmd, 0, 1, &buffer, &vertexSlice.offset);
-            vkCmdBindIndexBuffer(cmd, buffer, indexSlice.offset, VK_INDEX_TYPE_UINT16);
-            constexpr std::uint32_t stride = sizeof(VkDrawIndexedIndirectCommand);
-            if (context_.multiDrawIndirect &&
-                DrawCount <= context_.properties.limits.maxDrawIndirectCount) {
-                vkCmdDrawIndexedIndirect(cmd, buffer, commandSlice.offset, DrawCount, stride);
-            } else {
-                for (std::uint32_t i = 0; i < DrawCount; ++i)
-                    vkCmdDrawIndexedIndirect(cmd, buffer, commandSlice.offset + i * stride, 1, stride);
-            }
-        });
+    const auto recordDraws = [&](VkCommandBuffer cmd) {
+        const VkViewport viewport{0, 0, float(Size), float(Size), 0, 1};
+        const VkRect2D scissor{{0, 0}, {Size, Size}};
+        const VkBuffer buffer = ring_->handle();
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->handle);
+        vkCmdSetViewport(cmd, 0, 1, &viewport);
+        vkCmdSetScissor(cmd, 0, 1, &scissor);
+        vkCmdBindVertexBuffers(cmd, 0, 1, &buffer, &vertexSlice.offset);
+        vkCmdBindIndexBuffer(cmd, buffer, indexSlice.offset, VK_INDEX_TYPE_UINT16);
+        constexpr std::uint32_t stride = sizeof(VkDrawIndexedIndirectCommand);
+        if (context_.multiDrawIndirect && DrawCount <= context_.properties.limits.maxDrawIndirectCount) {
+            vkCmdDrawIndexedIndirect(cmd, buffer, commandSlice.offset, DrawCount, stride);
+        } else {
+            for (std::uint32_t i = 0; i < DrawCount; ++i)
+                vkCmdDrawIndexedIndirect(cmd, buffer, commandSlice.offset + i * stride, 1, stride);
+        }
+    };
+
+    std::vector<VkCommandBuffer> secondaries;
+    if (baking_) {
+        // Offsets are the same every time for a slot, so only a pipeline swap invalidates.
+        for (std::uint32_t i = 0; i < DrawCount; ++i)
+            commands[i] = {3, 1, i * 3, static_cast<std::int32_t>(i * 3), 0};
+        secondaries.push_back(baked_->get(slot, pipelines_->generation(), inheritance, recordDraws));
+    } else {
+        const unsigned workers = recorder_->workers();
+        secondaries = recorder_->record(slot, inheritance,
+            [&](VkCommandBuffer cmd, unsigned worker, Arena&) {
+                for (std::uint32_t i = worker; i < DrawCount; i += workers)
+                    commands[i] = {3, 1, i * 3, static_cast<std::int32_t>(i * 3), 0};
+                if (worker == 0) recordDraws(cmd);
+            });
+    }
 
     check(vkResetCommandPool(context_.device, f.pool, 0), "vkResetCommandPool");
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};

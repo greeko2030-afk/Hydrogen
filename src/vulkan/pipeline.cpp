@@ -167,6 +167,7 @@ const Pipeline* PipelineManager::acquire(std::uint64_t frame) {
     if (Pipeline* next = pending_.exchange(nullptr, std::memory_order_acq_rel)) {
         Pipeline* old = current_.exchange(next, std::memory_order_acq_rel);
         if (old != &fallback_) retired_.push_back({old, frame - 1});
+        ++generation_;
     }
     return current_.load(std::memory_order_acquire);
 }
