@@ -17,6 +17,7 @@ static Fn symbol(void* library, const char* name) {
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
     setenv("HG_REAL_GL", argv[2], 1);
+    setenv("HG_DISABLE_ZINK", "1", 1);
     std::filesystem::remove_all("hg-test-cache");
     setenv("HG_SHADER_CACHE", "hg-test-cache", 1);
     setenv("HG_SHADER_REPORT", "hg-test-report.txt", 1);
@@ -60,6 +61,16 @@ int main(int argc, char** argv) {
     std::ifstream in("hg-test-report.txt");
     const std::string report{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     CHECK(report.find("translated: 1  from cache: 1  failed: 1") != std::string::npos);
+    CHECK(report.find("renderer: fake renderer") != std::string::npos);
+
+    // An unusable cache folder must be reported, not silently dropped.
+    std::ofstream("hg-test-blocker") << "x";
+    setenv("HG_SHADER_CACHE", "hg-test-blocker", 1);
+    source(create(0x8B30), 1, &good, nullptr);
+    symbol<void (*)()>(hook, "hydrogen_gl_flush")();
+    std::ifstream again("hg-test-report.txt");
+    const std::string second{std::istreambuf_iterator<char>(again), std::istreambuf_iterator<char>()};
+    CHECK(second.find("could not write the cache file") != std::string::npos);
 
     std::printf(failures ? "%d failure(s)\n" : "all tests passed\n", failures);
     return failures ? 1 : 0;

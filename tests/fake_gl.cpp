@@ -12,6 +12,9 @@ unsigned createShader(unsigned) { static unsigned next = 0; return ++next; }
 void shaderSource(unsigned, int, const char* const*, const int*) {}
 }
 
+API const unsigned char* glGetString(unsigned) {
+    return reinterpret_cast<const unsigned char*>("fake renderer");
+}
 API int fakeCalls(int i) { return calls[i]; }
 API void glViewport(int x, int y, int w, int h) { viewport(x, y, w, h); }
 API void* glXGetProcAddressARB(const char* name) {
