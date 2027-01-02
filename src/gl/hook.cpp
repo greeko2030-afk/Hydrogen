@@ -56,7 +56,9 @@ void countDraw(std::atomic<std::uint64_t>& counter) {
 
 #ifdef _WIN32
 HMODULE systemGL() {
-    static HMODULE module = LoadLibraryExA("opengl32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    // Default search order, the same one the game uses: a Mesa opengl32.dll placed next to
+    // javaw.exe wins over the system one, so hook and context stay on one driver.
+    static HMODULE module = LoadLibraryA("opengl32.dll");
     return module;
 }
 
