@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Hydrogen VERSION 1.0.3 LANGUAGES CXX)
+project(Hydrogen VERSION 1.0.4 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -117,6 +117,8 @@ if(NOT ANDROID)
         add_test(NAME render_rerecord COMMAND triangle)
         set_tests_properties(render_rerecord PROPERTIES ENVIRONMENT "HG_DISABLE_BAKING=1"
             LABELS gpu SKIP_RETURN_CODE 77 TIMEOUT 120)
+        add_executable(hg_probe tools/hg_probe.cpp)
+        target_link_libraries(hg_probe PRIVATE hydrogen_vulkan)
         add_executable(bindless_test tests/bindless_test.cpp)
         target_link_libraries(bindless_test PRIVATE hydrogen_vulkan)
         add_test(NAME bindless COMMAND bindless_test)

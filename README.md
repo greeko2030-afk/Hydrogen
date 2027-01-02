@@ -109,6 +109,11 @@ by the OpenGL driver (or by Zink), not by Hydrogen's own pipelines.
 the pipeline changes. It saves CPU recording time. Command buffers live only while the game
 runs; they cannot be saved to disk. `HG_DISABLE_BAKING=1` records every frame instead.
 
+## hg_probe
+
+Run `hg_probe` (an Actions artifact) to see what your GPU supports through Vulkan.
+On Linux run `chmod +x hg_probe` first. It only reports; it changes nothing.
+
 ## Not included yet
 
 Window/swapchain, OpenGL/GLES fallback, SIMD culling, Android app packaging.
